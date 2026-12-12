@@ -30,7 +30,7 @@ jobs:
         shell: pwsh
         run: |
           New-AzResourceGroup `
-            -Name "rg-jenkins-demo" `
+            -Name "rg-jenkins-demo1" `
             -Location "East US"
 
       - name: Verify Resource Group
