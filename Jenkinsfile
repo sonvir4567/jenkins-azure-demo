@@ -3,70 +3,101 @@ pipeline {
     agent any
 
     environment {
-        RG_NAME      = "rg-jenkins-demo"
-        LOCATION     = "East US"
-        VNET_NAME    = "vnet-jenkins-demo"
-        VNET_ADDRESS = "10.0.0.0/16"
-        SUBNET_NAME = "subnet-web"
-        SUBNET_ADDRESS = "10.0.1.0/24"
+        RG_NAME       = "rg-jenkins-vm"
+        LOCATION      = "East US"
+        VNET_NAME     = "vnet-jenkins"
+        SUBNET_NAME   = "subnet-jenkins"
+        VM_NAME       = "ram-vm01"
+        VM_SIZE       = "Standard_B1s"
+
+        TENANT_ID     = "YOUR-TENANT-ID"
+        SUBSCRIPTION  = "YOUR-SUBSCRIPTION-ID"
     }
 
     stages {
 
-        stage('Create VNet and Subnet') {
+        stage('Azure Login') {
             steps {
-
                 withCredentials([
-                    string(credentialsId: 'azure-client-id', variable: 'CLIENT_ID'),
-                    string(credentialsId: 'azure-tenant-id', variable: 'TENANT_ID'),
-                    string(credentialsId: 'azure-client-secret', variable: 'CLIENT_SECRET')
+                    usernamePassword(
+                        credentialsId: 'azure-sp',
+                        usernameVariable: 'CLIENT_ID',
+                        passwordVariable: 'CLIENT_SECRET'
+                    )
                 ]) {
-
                     powershell '''
+                        az login --service-principal `
+                          -u $env:CLIENT_ID `
+                          -p $env:CLIENT_SECRET `
+                          --tenant $env:TENANT_ID
 
-                        # Azure Login
-                        $password = ConvertTo-SecureString $env:CLIENT_SECRET -AsPlainText -Force
-
-                        $credential = New-Object System.Management.Automation.PSCredential(
-                            $env:CLIENT_ID, $password
-                        )
-
-                        Connect-AzAccount -ServicePrincipal `
-                            -Tenant $env:TENANT_ID `
-                            -Credential $credential
-
-                        # Create Subnet Configuration
-                        $subnet = New-AzVirtualNetworkSubnetConfig `
-                            -Name $env:SUBNET_NAME `
-                            -AddressPrefix $env:SUBNET_ADDRESS
-
-                        # Create VNet with Subnet
-                        New-AzVirtualNetwork `
-                            -Name $env:VNET_NAME `
-                            -ResourceGroupName $env:RG_NAME `
-                            -Location $env:LOCATION `
-                            -AddressPrefix $env:VNET_ADDRESS `
-                            -Subnet $subnet
-
-                        # Verify VNet and Subnet
-                        Get-AzVirtualNetwork `
-                            -Name $env:VNET_NAME `
-                            -ResourceGroupName $env:RG_NAME |
-                            Format-List Name, Location, AddressSpace
-
+                        az account set --subscription $env:SUBSCRIPTION
                     '''
                 }
+            }
+        }
+
+        stage('Create Resource Group') {
+            steps {
+                powershell '''
+                    az group create `
+                      --name $env:RG_NAME `
+                      --location "$env:LOCATION"
+                '''
+            }
+        }
+
+        stage('Create VNet and Subnet') {
+            steps {
+                powershell '''
+                    az network vnet create `
+                      --resource-group $env:RG_NAME `
+                      --name $env:VNET_NAME `
+                      --address-prefix 10.0.0.0/16 `
+                      --subnet-name $env:SUBNET_NAME `
+                      --subnet-prefix 10.0.1.0/24
+                '''
+            }
+        }
+
+        stage('Create Virtual Machine') {
+            steps {
+                powershell '''
+                    az vm create `
+                      --resource-group $env:RG_NAME `
+                      --name $env:VM_NAME `
+                      --location "$env:LOCATION" `
+                      --image Ubuntu2204 `
+                      --size $env:VM_SIZE `
+                      --vnet-name $env:VNET_NAME `
+                      --subnet $env:SUBNET_NAME `
+                      --admin-username azureuser `
+                      --authentication-type ssh `
+                      --generate-ssh-keys
+                '''
+            }
+        }
+
+        stage('Verify VM') {
+            steps {
+                powershell '''
+                    az vm show `
+                      --resource-group $env:RG_NAME `
+                      --name $env:VM_NAME `
+                      --show-details `
+                      --output table
+                '''
             }
         }
     }
 
     post {
         success {
-            echo 'VNet and Subnet Created Successfully!'
+            echo 'Azure VM created successfully!'
         }
 
         failure {
-            echo 'VNet Deployment Failed!'
+            echo 'VM deployment failed. Check Jenkins console output.'
         }
     }
 }
